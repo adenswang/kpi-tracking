@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>T72 節能減碳組 - KPI 智慧管理平台</title>
+    <!-- v3.2：年度欄位（試算表「年度」欄＋「年度目標」分頁），資料以年度歸屬，不再只用日期推算 -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -973,6 +974,19 @@
         return { year: String(y), month: (mo >= 1 && mo <= 12) ? mo : null };
     }
 
+    // v3.2：年度歸屬。優先用試算表「年度」欄；舊資料或本機資料無年度欄時，退回用日期推算。
+    let sheetTargets = null; // v3.2：雲端同步 / Excel 匯入時，試算表「年度目標」分頁的內容
+    function rowYear(r, fallbackDate) {
+        const y = String((r && r['年度'] !== undefined && r['年度'] !== null) ? r['年度'] : '').trim();
+        if (/^\d{3}$/.test(y)) return y;
+        return parseROCDate(fallbackDate).year;
+    }
+    function itemYear(it, dateVal) {
+        if (it && it.year) return String(it.year);
+        return parseROCDate(dateVal).year;
+    }
+    function numOrZero(v) { const n = parseFloat(v); return isNaN(n) ? 0 : n; }
+
     function getQuarterFromMonth(mo) {
         if (!mo) return null;
         if (mo <= 3) return 'Q1';
@@ -986,10 +1000,10 @@
         const ySet = new Set();
         annualTargets.forEach(t => { if (t.year) ySet.add(String(t.year)); });
         members.forEach(m => {
-            (m.projects || []).forEach(p => { const y = parseROCDate(p.end).year; if (y) ySet.add(y); });
-            (m.outcomes || []).forEach(o => { const y = parseROCDate(o.schedule).year; if (y) ySet.add(y); });
-            (m.patents  || []).forEach(p => { const y = parseROCDate(p.schedule).year; if (y) ySet.add(y); });
-            (m.papers   || []).forEach(p => { const y = parseROCDate(p.publish).year;  if (y) ySet.add(y); });
+            (m.projects || []).forEach(p => { const y = itemYear(p, p.end); if (y) ySet.add(y); });
+            (m.outcomes || []).forEach(o => { const y = itemYear(o, o.schedule); if (y) ySet.add(y); });
+            (m.patents  || []).forEach(p => { const y = itemYear(p, p.schedule); if (y) ySet.add(y); });
+            (m.papers   || []).forEach(p => { const y = itemYear(p, p.publish);  if (y) ySet.add(y); });
         });
         if (ySet.size === 0) ySet.add(String(new Date().getFullYear() - 1911));
         return Array.from(ySet).sort((a, b) => parseInt(b) - parseInt(a));
@@ -1034,7 +1048,7 @@
         let patTotal = 0, papTotal = 0;
 
         (m.projects || []).forEach(p => {
-            const y = parseROCDate(p.end).year;
+            const y = itemYear(p, p.end);
             if (yearFilter !== 'all' && y !== yearFilter) return;
             const w = projWeights[p.type] !== undefined ? Number(projWeights[p.type]) : 0.1;
             target += w;
@@ -1042,7 +1056,7 @@
         });
 
         (m.outcomes || []).forEach(o => {
-            const y = parseROCDate(o.schedule).year;
+            const y = itemYear(o, o.schedule);
             if (yearFilter !== 'all' && y !== yearFilter) return;
             if (checkBool(o.isCompleted)) {
                 outTotal++;
@@ -1052,13 +1066,13 @@
         });
 
         (m.patents || []).forEach(p => {
-            const y = parseROCDate(p.schedule).year;
+            const y = itemYear(p, p.schedule);
             if (yearFilter !== 'all' && y !== yearFilter) return;
             if (checkBool(p.isCompleted)) patTotal++;
         });
 
         (m.papers || []).forEach(p => {
-            const y = parseROCDate(p.publish).year;
+            const y = itemYear(p, p.publish);
             if (yearFilter !== 'all' && y !== yearFilter) return;
             if (checkBool(p.isCompleted)) papTotal++;
         });
@@ -1185,7 +1199,7 @@
                 if (!checkBool(p.isCompleted)) return;
                 const d = parseROCDate(p.end);
                 const qk = getQuarterFromMonth(d.month);
-                if (d.year === targetYear && qk) {
+                if (itemYear(p, p.end) === targetYear && qk) {
                     q[qk].eq += (projWeights[p.type] !== undefined ? Number(projWeights[p.type]) : 0.1);
                 }
             });
@@ -1193,7 +1207,7 @@
                 if (!checkBool(o.isCompleted)) return;
                 const d = parseROCDate(o.schedule);
                 const qk = getQuarterFromMonth(d.month);
-                if (d.year === targetYear && qk) {
+                if (itemYear(o, o.schedule) === targetYear && qk) {
                     q[qk].out++;
                     if (checkBool(o.isMajor)) q[qk].maj++;
                 }
@@ -1202,13 +1216,13 @@
                 if (!checkBool(p.isCompleted)) return;
                 const d = parseROCDate(p.schedule);
                 const qk = getQuarterFromMonth(d.month);
-                if (d.year === targetYear && qk) q[qk].pat++;
+                if (itemYear(p, p.schedule) === targetYear && qk) q[qk].pat++;
             });
             (m.papers || []).forEach(p => {
                 if (!checkBool(p.isCompleted)) return;
                 const d = parseROCDate(p.publish);
                 const qk = getQuarterFromMonth(d.month);
-                if (d.year === targetYear && qk) q[qk].pap++;
+                if (itemYear(p, p.publish) === targetYear && qk) q[qk].pap++;
             });
         });
         return q;
@@ -2158,7 +2172,8 @@
                     start: r['提案時間'] || r['期程'] || '',
                     end: r['結案時間'] || r['期程'] || '',
                     content: r['計畫名稱'] || '',
-                    isCompleted: checkBool(r['是否完成'])
+                    isCompleted: checkBool(r['是否完成']),
+                    year: rowYear(r, r['結案時間'] || r['期程'] || '')
                 });
             });
         }
@@ -2170,7 +2185,8 @@
                     schedule: r['提報時程'] || '',
                     isMajor: checkBool(r['是否重大']),
                     content: r['成果名稱'] || '',
-                    isCompleted: checkBool(r['是否完成'])
+                    isCompleted: checkBool(r['是否完成']),
+                    year: rowYear(r, r['提報時程'] || '')
                 });
             });
         }
@@ -2182,7 +2198,8 @@
                     schedule: r['申請時程'] || '',
                     category: r['提案類別'] || '',
                     content: r['專利名稱'] || '',
-                    isCompleted: checkBool(r['是否獲得'] !== undefined ? r['是否獲得'] : r['是否完成'])
+                    isCompleted: checkBool(r['是否獲得'] !== undefined ? r['是否獲得'] : r['是否完成']),
+                    year: rowYear(r, r['申請時程'] || '')
                 });
             });
         }
@@ -2193,9 +2210,19 @@
                     publish: r['發表時程'] || '',
                     venue: r['投稿處'] || '',
                     content: r['論文標題'] || '',
-                    isCompleted: checkBool(r['是否發表'] !== undefined ? r['是否發表'] : r['是否完成'])
+                    isCompleted: checkBool(r['是否發表'] !== undefined ? r['是否發表'] : r['是否完成']),
+                    year: rowYear(r, r['發表時程'] || '')
                 });
             });
+        }
+        if (data['年度目標']) {
+            const tgts = [];
+            data['年度目標'].forEach(r => {
+                const y = String(r['年度'] || '').trim();
+                if (!/^\d{3}$/.test(y)) return;
+                tgts.push({ year: y, target_eq: numOrZero(r['達成當量']), outcomes: numOrZero(r['總成果數']), major_outcomes: numOrZero(r['重大成果']), patents: numOrZero(r['專利件數']), papers: numOrZero(r['論文件數']) });
+            });
+            if (tgts.length) sheetTargets = tgts;
         }
         return Object.values(map);
     }
@@ -2219,6 +2246,7 @@
                     if (!isSilent) showToast('同步失敗：查無人員資料');
                 } else {
                     members = parsed;
+                    if (sheetTargets && sheetTargets.length) { annualTargets = sheetTargets; sheetTargets = null; }
                     const now = new Date();
                     const ts = String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0');
                     localStorage.setItem(KEYS.SYNC_AT, ts);
@@ -2249,7 +2277,7 @@
             try {
                 const wb = XLSX.read(new Uint8Array(ev.target.result), { type: 'array' });
                 const payload = {};
-                ['人員名單', '執行計畫', '重要成果', '專利成果', '論文發表'].forEach(sn => {
+                ['人員名單', '執行計畫', '重要成果', '專利成果', '論文發表', '年度目標'].forEach(sn => {
                     if (wb.Sheets[sn]) payload[sn] = XLSX.utils.sheet_to_json(wb.Sheets[sn], { raw: false });
                 });
                 const parsed = parseSheetPayload(payload);
@@ -2257,6 +2285,7 @@
                     showToast('匯入失敗：請確認工作表名稱與格式');
                 } else if (confirm(`即將匯入 ${parsed.length} 筆人員資料並覆蓋目前清單，確定繼續？`)) {
                     members = parsed;
+                    if (sheetTargets && sheetTargets.length) { annualTargets = sheetTargets; sheetTargets = null; }
                     saveAllLocal();
                     updateAllViews();
                     showToast(`Excel 匯入成功（共 ${members.length} 人）`);
