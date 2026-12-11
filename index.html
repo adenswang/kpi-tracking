@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>T72 節能減碳組 - KPI 智慧管理平台</title>
-    <!-- v3.2：年度欄位（試算表「年度」欄＋「年度目標」分頁），資料以年度歸屬，不再只用日期推算 -->
+    <!-- v3.3：雙向同步（寫回雲端＋寫回時依日期自動排序；試算表端選單排序由 Apps Script 提供），其餘同 v3.2 -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -757,6 +757,8 @@
                     <button class="btn btn-primary" onclick="saveCloudUrl()">💾 儲存網址</button>
                     <button class="btn btn-outline" onclick="syncCloud(false)">🔄 立即同步</button>
                 </div>
+                <button class="btn btn-primary" id="saveCloudBtn" onclick="saveToCloud()">☁️ 儲存回雲端（寫回試算表）</button>
+                <div style="font-size:0.8rem; color:var(--muted);">網頁改完後按此鈕寫回試算表，寫回時各分頁會依日期自動排序。儲存前請先按「立即同步」，確保改的是最新資料。</div>
                 <button class="btn btn-outline btn-sm" onclick="resetCloudUrl()">恢復預設組內試算表網址</button>
             </div>
         </div>
@@ -1974,10 +1976,11 @@
         ['projects', 'outcomes', 'patents', 'papers'].forEach(id => {
             document.getElementById(id + '-inputs-container').innerHTML = '';
         });
-        (m.projects || []).forEach(p => addProjectRow(p));
-        (m.outcomes || []).forEach(o => addOutcomeRow(o));
-        (m.patents  || []).forEach(p => addPatentRow(p));
-        (m.papers   || []).forEach(p => addPaperRow(p));
+        // v3.3：編輯畫面依日期排序顯示（寫回時雲端也會依日期排）
+        [...(m.projects || [])].sort((a, b) => dateKeyForSort(a.end) - dateKeyForSort(b.end)).forEach(p => addProjectRow(p));
+        [...(m.outcomes || [])].sort((a, b) => dateKeyForSort(a.schedule) - dateKeyForSort(b.schedule)).forEach(o => addOutcomeRow(o));
+        [...(m.patents  || [])].sort((a, b) => dateKeyForSort(a.schedule) - dateKeyForSort(b.schedule)).forEach(p => addPatentRow(p));
+        [...(m.papers   || [])].sort((a, b) => dateKeyForSort(a.publish) - dateKeyForSort(b.publish)).forEach(p => addPaperRow(p));
 
         document.getElementById('memberModal').classList.add('show');
     }
@@ -2071,41 +2074,70 @@
         document.getElementById('papers-inputs-container').appendChild(div);
     }
 
+    // v3.3：編輯時保留原本的年度歸屬（跨年度資料結案日在舊年、年度欄在新年時，改內容不應改年度）
+    function carryYear(oldList, keyFn, item, dateVal) {
+        const old = (oldList || []).find(o => keyFn(o) === keyFn(item));
+        if (old && old.year) return String(old.year);
+        return parseROCDate(dateVal).year;
+    }
+    function dateKeyForSort(str) {
+        const d = parseROCDate(str);
+        if (!d.year) return Number.MAX_SAFE_INTEGER;
+        return parseInt(d.year, 10) * 100 + (d.month || 0);
+    }
+
     function handleMemberSubmit(e) {
         e.preventDefault();
         const idx = document.getElementById('editIndex').value;
+        const oldM = idx === '' ? null : members[parseInt(idx, 10)];
         const member = {
             name: document.getElementById('memberName').value.trim(),
             title: document.getElementById('memberTitle').value.trim(),
             lab: document.getElementById('memberLab').value,
-            projects: Array.from(document.querySelectorAll('#projects-inputs-container .dyn-box')).map(b => ({
-                type: b.querySelector('.p-type').value,
-                no: b.querySelector('.p-no').value.trim(),
-                start: b.querySelector('.p-start').value.trim(),
-                end: b.querySelector('.p-end').value.trim(),
-                content: b.querySelector('.p-content').value.trim(),
-                isCompleted: b.querySelector('.p-comp').checked
-            })),
-            outcomes: Array.from(document.querySelectorAll('#outcomes-inputs-container .dyn-box')).map(b => ({
-                no: b.querySelector('.o-no').value.trim(),
-                schedule: b.querySelector('.o-sch').value.trim(),
-                isMajor: b.querySelector('.o-major').value === 'true',
-                content: b.querySelector('.o-content').value.trim(),
-                isCompleted: b.querySelector('.o-comp').checked
-            })),
-            patents: Array.from(document.querySelectorAll('#patents-inputs-container .dyn-box')).map(b => ({
-                no: b.querySelector('.pat-no').value.trim(),
-                schedule: b.querySelector('.pat-sch').value.trim(),
-                category: b.querySelector('.pat-cat').value.trim(),
-                content: b.querySelector('.pat-content').value.trim(),
-                isCompleted: b.querySelector('.pat-comp').checked
-            })),
-            papers: Array.from(document.querySelectorAll('#papers-inputs-container .dyn-box')).map(b => ({
-                publish: b.querySelector('.pap-sch').value.trim(),
-                venue: b.querySelector('.pap-venue').value.trim(),
-                content: b.querySelector('.pap-content').value.trim(),
-                isCompleted: b.querySelector('.pap-comp').checked
-            }))
+            projects: Array.from(document.querySelectorAll('#projects-inputs-container .dyn-box')).map(b => {
+                const it = {
+                    type: b.querySelector('.p-type').value,
+                    no: b.querySelector('.p-no').value.trim(),
+                    start: b.querySelector('.p-start').value.trim(),
+                    end: b.querySelector('.p-end').value.trim(),
+                    content: b.querySelector('.p-content').value.trim(),
+                    isCompleted: b.querySelector('.p-comp').checked
+                };
+                it.year = carryYear(oldM && oldM.projects, o => String(o.no || '').trim(), it, it.end);
+                return it;
+            }),
+            outcomes: Array.from(document.querySelectorAll('#outcomes-inputs-container .dyn-box')).map(b => {
+                const it = {
+                    no: b.querySelector('.o-no').value.trim(),
+                    schedule: b.querySelector('.o-sch').value.trim(),
+                    isMajor: b.querySelector('.o-major').value === 'true',
+                    content: b.querySelector('.o-content').value.trim(),
+                    isCompleted: b.querySelector('.o-comp').checked
+                };
+                it.year = carryYear(oldM && oldM.outcomes, o => String(o.no || '').trim(), it, it.schedule);
+                return it;
+            }),
+            patents: Array.from(document.querySelectorAll('#patents-inputs-container .dyn-box')).map(b => {
+                const it = {
+                    no: b.querySelector('.pat-no').value.trim(),
+                    schedule: b.querySelector('.pat-sch').value.trim(),
+                    category: b.querySelector('.pat-cat').value.trim(),
+                    content: b.querySelector('.pat-content').value.trim(),
+                    isCompleted: b.querySelector('.pat-comp').checked
+                };
+                it.year = carryYear(oldM && oldM.patents, o => String(o.no || '').trim(), it, it.schedule);
+                return it;
+            }),
+            papers: Array.from(document.querySelectorAll('#papers-inputs-container .dyn-box')).map(b => {
+                const it = {
+                    publish: b.querySelector('.pap-sch').value.trim(),
+                    venue: b.querySelector('.pap-venue').value.trim(),
+                    content: b.querySelector('.pap-content').value.trim(),
+                    isCompleted: b.querySelector('.pap-comp').checked
+                };
+                it.year = carryYear(oldM && oldM.papers, o => String(o.content || '').trim(), it, it.publish);
+                return it;
+            })
         };
 
         if (idx === '') members.push(member);
@@ -2262,6 +2294,68 @@
                 if (!isSilent) showToast('雲端同步失敗，請確認網路與網址權限');
             })
             .finally(() => { btn.disabled = false; });
+    }
+
+    // =========================================================================
+    // v3.3：雙向同步 — 把網頁資料儲存回雲端試算表
+    // 寫回用 POST + text/plain（避開 CORS 預檢；Apps Script 不處理 OPTIONS）。
+    // 伺服器端（Apps Script）收到後依 key 更新或新增、刪除網頁清單內沒有的列，
+    // 再依日期自動排序各分頁。人員名單只更新不刪除（保留 mail 欄）。
+    // =========================================================================
+    function collectCloudPayload() {
+        const boolZh = v => checkBool(v) ? '是' : '否';
+        const rows = { '人員名單': [], '執行計畫': [], '重要成果': [], '專利成果': [], '論文發表': [], '年度目標': [] };
+        members.forEach(m => {
+            rows['人員名單'].push({ '姓名': m.name || '', '職稱': m.title || '', '所屬組別': m.lab || '' });
+            (m.projects || []).forEach(p => {
+                if (!String(p.content || '').trim() && !String(p.no || '').trim()) return;
+                rows['執行計畫'].push({ '姓名': m.name || '', '年度': itemYear(p, p.end) || '', '類別': p.type || 'PJ', '編號': p.no || '', '提案時間': p.start || '', '結案時間': p.end || '', '計畫名稱': p.content || '', '是否完成': boolZh(p.isCompleted) });
+            });
+            (m.outcomes || []).forEach(o => {
+                if (!String(o.content || '').trim() && !String(o.no || '').trim()) return;
+                rows['重要成果'].push({ '姓名': m.name || '', '年度': itemYear(o, o.schedule) || '', '編號': o.no || '', '提報時程': o.schedule || '', '是否重大': boolZh(o.isMajor), '成果名稱': o.content || '', '是否完成': boolZh(o.isCompleted) });
+            });
+            (m.patents || []).forEach(p => {
+                if (!String(p.content || '').trim() && !String(p.no || '').trim()) return;
+                rows['專利成果'].push({ '姓名': m.name || '', '年度': itemYear(p, p.schedule) || '', '編號': p.no || '', '申請時程': p.schedule || '', '提案類別': p.category || '', '專利名稱': p.content || '', '是否獲得': boolZh(p.isCompleted) });
+            });
+            (m.papers || []).forEach(p => {
+                if (!String(p.content || '').trim()) return;
+                rows['論文發表'].push({ '姓名': m.name || '', '年度': itemYear(p, p.publish) || '', '發表時程': p.publish || '', '投稿處': p.venue || '', '論文標題': p.content || '', '是否發表': boolZh(p.isCompleted) });
+            });
+        });
+        (annualTargets || []).forEach(t => {
+            if (!/^\d{3}$/.test(String(t.year || ''))) return;
+            rows['年度目標'].push({ '年度': String(t.year), '達成當量': t.target_eq, '總成果數': t.outcomes, '重大成果': t.major_outcomes, '專利件數': t.patents, '論文件數': t.papers });
+        });
+        return rows;
+    }
+
+    function saveToCloud() {
+        const gasUrl = getCloudUrl();
+        if (!gasUrl) { showToast('請先於工具頁設定雲端網址'); return; }
+        const payload = collectCloudPayload();
+        const summary = ['執行計畫 ' + payload['執行計畫'].length + ' 筆', '重要成果 ' + payload['重要成果'].length + ' 筆', '專利成果 ' + payload['專利成果'].length + ' 筆', '論文發表 ' + payload['論文發表'].length + ' 筆', '年度目標 ' + payload['年度目標'].length + ' 筆'].join('、');
+        if (!confirm('即將把網頁資料寫回 Google 試算表（' + summary + '）。\n\n• 寫回後各分頁會依日期自動排序\n• 試算表上有、但網頁清單內沒有的列會被刪除\n• 儲存前請先按「立即同步」，確保改的是最新資料\n\n確定繼續？')) return;
+        const btn = document.getElementById('saveCloudBtn');
+        if (btn) btn.disabled = true;
+        setSyncStatus('syncing', '儲存回雲端...');
+        fetch(gasUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'save', data: payload }) })
+            .then(res => res.text())
+            .then(txt => {
+                let out;
+                try { out = JSON.parse(txt); } catch (e) { throw new Error('NOT_JSON'); }
+                if (!out || out.ok !== true) throw new Error(out && out.error ? out.error : 'SAVE_FAILED');
+                showToast('已儲存回雲端（更新 ' + (out.updated || 0) + '、新增 ' + (out.appended || 0) + '、刪除 ' + (out.deleted || 0) + '）');
+                syncCloud(false);
+            })
+            .catch(err => {
+                console.error(err);
+                setSyncStatus('err', '儲存失敗');
+                if (err && err.message === 'NOT_JSON') showToast('雲端尚未部署寫入功能，請先依步驟更新 Apps Script 再試');
+                else showToast('儲存回雲端失敗：' + (err && err.message ? err.message : '請確認網路與網址權限'));
+            })
+            .finally(() => { if (btn) btn.disabled = false; });
     }
 
     function importExcel(e) {
